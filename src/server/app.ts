@@ -11,10 +11,14 @@ import {
   getOrCreateUser, 
   getAllUsers, 
   getUserByIdOrUid, 
+  getUserByEmail,
   updateUserProfile, 
   adminUpsertUser, 
-  deleteUserByUid 
+  deleteUserByUid,
+  getDbGuideProgress,
+  saveDbGuideProgress
 } from '../db/users.ts';
+import { signToken, hashPassword, verifyPassword } from './auth.ts';
 import {
   getAssistantsByUserId,
   upsertAssistant,
@@ -675,8 +679,167 @@ Return JSON:
   });
 
   // ==========================================
-  // Cloud SQL Database & User Management APIs
+  // Cloud SQL Database & Native User Auth APIs
   // ==========================================
+
+  // 0.1 Register with Email & Password
+  app.post('/api/auth/register', async (req, res) => {
+    try {
+      const email = req.body?.email?.trim().toLowerCase();
+      const password = req.body?.password;
+      const name = req.body?.name?.trim() || email?.split('@')[0] || 'User';
+      const company = req.body?.company?.trim() || '';
+
+      if (!email || !password) {
+        return res.status(400).json({ error: 'Email dan password wajib diisi.' });
+      }
+      if (password.length < 6) {
+        return res.status(400).json({ error: 'Password minimal 6 karakter.' });
+      }
+
+      const existing = await getUserByEmail(email);
+      if (existing) {
+        return res.status(400).json({ error: 'Email sudah terdaftar. Silakan login.' });
+      }
+
+      const uid = 'usr_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+      const passHash = hashPassword(password);
+      const isSuperAdmin = email === 'milhamyogaswara@gmail.com';
+
+      const user = await getOrCreateUser(uid, email, name, '');
+      await updateUserProfile(uid, {
+        passwordHash: passHash,
+        company,
+        role: isSuperAdmin ? 'admin' : user.role,
+        accountStatus: isSuperAdmin ? 'active' : user.accountStatus,
+      });
+
+      const updatedUser = await getUserByIdOrUid(uid);
+      const token = signToken({
+        uid,
+        email,
+        name: updatedUser?.name || name,
+        picture: updatedUser?.avatarUrl || '',
+      });
+
+      res.json({
+        success: true,
+        token,
+        user: updatedUser,
+      });
+    } catch (error: any) {
+      console.error('Register API error:', error);
+      res.status(500).json({ error: error.message || 'Pendaftaran gagal.' });
+    }
+  });
+
+  // 0.2 Login with Email & Password
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      const email = req.body?.email?.trim().toLowerCase();
+      const password = req.body?.password;
+
+      if (!email || !password) {
+        return res.status(400).json({ error: 'Email dan password wajib diisi.' });
+      }
+
+      const user = await getUserByEmail(email);
+      if (!user) {
+        return res.status(401).json({ error: 'Email atau password tidak sesuai.' });
+      }
+
+      // Check password if set
+      if (user.passwordHash) {
+        const isValid = verifyPassword(password, user.passwordHash);
+        if (!isValid) {
+          return res.status(401).json({ error: 'Email atau password tidak sesuai.' });
+        }
+      } else {
+        // If user was previously registered without password (e.g. from early Google auth), set it now
+        const passHash = hashPassword(password);
+        await updateUserProfile(user.uid, { passwordHash: passHash });
+      }
+
+      // Update last login
+      await updateUserProfile(user.uid, { lastLoginAt: new Date() });
+
+      const token = signToken({
+        uid: user.uid,
+        email: user.email,
+        name: user.name || '',
+        picture: user.avatarUrl || '',
+      });
+
+      res.json({
+        success: true,
+        token,
+        user,
+      });
+    } catch (error: any) {
+      console.error('Login API error:', error);
+      res.status(500).json({ error: error.message || 'Gagal masuk.' });
+    }
+  });
+
+  // 0.3 One-Click / Social Auth Handler (Independent of Firebase)
+  app.post('/api/auth/social', async (req, res) => {
+    try {
+      const email = req.body?.email?.trim().toLowerCase();
+      const name = req.body?.name?.trim() || email?.split('@')[0] || 'User';
+      const avatarUrl = req.body?.avatarUrl || '';
+
+      if (!email) {
+        return res.status(400).json({ error: 'Email diperlukan.' });
+      }
+
+      let user = await getUserByEmail(email);
+      if (!user) {
+        const uid = 'usr_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+        user = await getOrCreateUser(uid, email, name, avatarUrl);
+      } else {
+        await updateUserProfile(user.uid, { lastLoginAt: new Date() });
+      }
+
+      const token = signToken({
+        uid: user.uid,
+        email: user.email,
+        name: user.name || name,
+        picture: user.avatarUrl || avatarUrl,
+      });
+
+      res.json({
+        success: true,
+        token,
+        user,
+      });
+    } catch (error: any) {
+      console.error('Social auth API error:', error);
+      res.status(500).json({ error: error.message || 'Gagal autentikasi sosial.' });
+    }
+  });
+
+  // 0.4 Guide Progress persistence in Cloud SQL
+  app.get('/api/user/guide-progress', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'Missing UID' });
+      const progress = await getDbGuideProgress(uid);
+      res.json({ success: true, progress });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Failed to load guide progress' });
+    }
+  });
+
+  app.post('/api/user/guide-progress', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) return res.status(401).json({ error: 'Missing UID' });
+      await saveDbGuideProgress(uid, req.body?.progress);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Failed to save guide progress' });
+    }
+  });
 
   // 1. Sync / Create Current User Profile on Login
   app.post('/api/user/sync', requireAuth, async (req: AuthRequest, res) => {

@@ -1,4 +1,4 @@
-import { db, doc, getDoc, setDoc, serverTimestamp } from '../lib/firebase';
+import { apiClient } from './apiClient';
 import { UserGuideProgress } from '../types';
 
 const LOCAL_STORAGE_KEY = 'hermes_user_guide_progress';
@@ -15,7 +15,7 @@ export const DEFAULT_GUIDE_PROGRESS: UserGuideProgress = {
 };
 
 /**
- * Load user guide progress from Firestore with localStorage fallback
+ * Load user guide progress from Cloud SQL backend with localStorage fallback
  */
 export async function loadGuideProgress(userId?: string): Promise<UserGuideProgress> {
   // Check local cache first
@@ -34,32 +34,30 @@ export async function loadGuideProgress(userId?: string): Promise<UserGuideProgr
   }
 
   try {
-    const ref = doc(db, 'users', userId, 'guideProgress', 'main');
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = snap.data() as UserGuideProgress;
+    const serverProgress = await apiClient.getGuideProgress();
+    if (serverProgress) {
       const merged: UserGuideProgress = {
         ...DEFAULT_GUIDE_PROGRESS,
-        ...data,
+        ...serverProgress,
       };
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
       return merged;
     }
   } catch (err) {
-    console.warn('Firestore loadGuideProgress error, using local fallback:', err);
+    console.warn('loadGuideProgress API error, using local fallback:', err);
   }
 
   return cached || DEFAULT_GUIDE_PROGRESS;
 }
 
 /**
- * Save user guide progress to Firestore & sync to local cache
+ * Save user guide progress to Cloud SQL backend & sync to local cache
  */
 export async function saveGuideProgress(
   userId: string | undefined,
   updates: Partial<UserGuideProgress>
 ): Promise<UserGuideProgress> {
-  let current = await loadGuideProgress(userId);
+  const current = await loadGuideProgress(userId);
   const updated: UserGuideProgress = {
     ...current,
     ...updates,
@@ -78,17 +76,9 @@ export async function saveGuideProgress(
   }
 
   try {
-    const ref = doc(db, 'users', userId, 'guideProgress', 'main');
-    await setDoc(
-      ref,
-      {
-        ...updated,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    await apiClient.saveGuideProgress(updated);
   } catch (err) {
-    console.warn('Firestore saveGuideProgress failed, kept in local cache:', err);
+    console.warn('saveGuideProgress API failed, kept in local cache:', err);
   }
 
   return updated;
@@ -100,7 +90,7 @@ export async function saveGuideProgress(
 export async function resetGuideProgress(userId?: string): Promise<UserGuideProgress> {
   const resetState: UserGuideProgress = {
     ...DEFAULT_GUIDE_PROGRESS,
-    onboardingGuideShown: true, // Don't re-trigger splash unless requested
+    onboardingGuideShown: true,
     beginnerMode: true,
   };
   return await saveGuideProgress(userId, resetState);

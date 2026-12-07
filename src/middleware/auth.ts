@@ -1,9 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import { adminAuth } from '../lib/firebase-admin.ts';
-import { DecodedIdToken } from 'firebase-admin/auth';
+import { verifyToken, TokenPayload } from '../server/auth.ts';
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: TokenPayload;
 }
 
 export const requireAuth = async (
@@ -21,16 +20,11 @@ export const requireAuth = async (
     return res.status(401).json({ error: 'Unauthorized: Empty token' });
   }
 
-  try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
-    req.user = decodedToken;
-    next();
-  } catch (error: any) {
-    if (error?.code === 'auth/argument-error' || error?.code === 'auth/id-token-expired') {
-      console.warn(`Auth failed: ${error.code}`);
-    } else {
-      console.error('Error verifying Firebase ID token:', error);
-    }
-    return res.status(401).json({ error: 'Unauthorized: Invalid token' });
+  const payload = verifyToken(token);
+  if (!payload) {
+    return res.status(401).json({ error: 'Unauthorized: Invalid or expired token' });
   }
+
+  req.user = payload;
+  next();
 };

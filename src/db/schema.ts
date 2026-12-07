@@ -21,9 +21,17 @@ export const users = pgTable('users', {
   responseStyles: jsonb('response_styles').$type<string[]>().default([]),
   appLanguage: text('app_language').default('ID'),
   appTheme: text('app_theme').default('dark'),
+  passwordHash: text('password_hash'),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
   lastLoginAt: timestamp('last_login_at').defaultNow(),
+});
+
+// User Guide Progress Table
+export const guideProgress = pgTable('guide_progress', {
+  userId: text('user_id').primaryKey(),
+  progress: jsonb('progress'),
+  updatedAt: timestamp('updated_at').defaultNow(),
 });
 
 // Assistants Table

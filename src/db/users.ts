@@ -1,5 +1,5 @@
 import { db } from './index.ts';
-import { users } from './schema.ts';
+import { users, guideProgress } from './schema.ts';
 import { eq, desc } from 'drizzle-orm';
 
 export async function getOrCreateUser(uid: string, email: string, displayName?: string, photoURL?: string) {
@@ -95,6 +95,16 @@ export async function getUserByIdOrUid(uid: string) {
   }
 }
 
+export async function getUserByEmail(email: string) {
+  try {
+    const res = await db.select().from(users).where(eq(users.email, email.toLowerCase().trim()));
+    return res[0] || null;
+  } catch (error) {
+    console.error('Database getUserByEmail failed:', error);
+    throw new Error('Database getUserByEmail failed', { cause: error });
+  }
+}
+
 export async function updateUserProfile(uid: string, updates: Partial<typeof users.$inferInsert>) {
   try {
     const res = await db.update(users)
@@ -139,5 +149,33 @@ export async function deleteUserByUid(uid: string) {
   } catch (error) {
     console.error('Database deleteUserByUid failed:', error);
     throw new Error('Database deleteUserByUid failed', { cause: error });
+  }
+}
+
+export async function getDbGuideProgress(userId: string) {
+  try {
+    const res = await db.select().from(guideProgress).where(eq(guideProgress.userId, userId));
+    return res[0]?.progress || null;
+  } catch (error) {
+    console.warn('Database getDbGuideProgress failed:', error);
+    return null;
+  }
+}
+
+export async function saveDbGuideProgress(userId: string, progress: any) {
+  try {
+    await db.insert(guideProgress).values({
+      userId,
+      progress,
+      updatedAt: new Date(),
+    }).onConflictDoUpdate({
+      target: guideProgress.userId,
+      set: {
+        progress,
+        updatedAt: new Date(),
+      }
+    });
+  } catch (error) {
+    console.warn('Database saveDbGuideProgress failed:', error);
   }
 }

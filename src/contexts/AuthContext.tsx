@@ -1,15 +1,23 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { User } from 'firebase/auth';
-import { auth, onAuthStateChanged, browserLocalPersistence, setPersistence } from '../lib/firebase';
 import { UserProfile, UserSubscription } from '../types';
 import { getLocalUser, upsertLocalUser } from '../utils/storage';
-import { apiClient } from '../services/apiClient';
+import { apiClient, getStoredToken } from '../services/apiClient';
+
+export interface AppUser {
+  uid: string;
+  email: string | null;
+  displayName?: string | null;
+  photoURL?: string | null;
+}
 
 interface AuthContextType {
-  currentUser: User | null;
+  currentUser: AppUser | null;
   userProfile: UserProfile | null;
   loading: boolean;
   refreshProfile: () => Promise<void>;
+  setCurrentUser: (user: AppUser | null) => void;
+  setUserProfile: (profile: UserProfile | null) => void;
+  logout: () => void;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -17,16 +25,19 @@ const AuthContext = createContext<AuthContextType>({
   userProfile: null,
   loading: true,
   refreshProfile: async () => {},
+  setCurrentUser: () => {},
+  setUserProfile: () => {},
+  logout: () => {},
 });
 
 export const useAuth = () => useContext(AuthContext);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const normalizeProfile = (user: User, data: any): UserProfile => {
+  const normalizeProfile = (user: AppUser, data: any): UserProfile => {
     const isSuperAdmin = user.email?.toLowerCase() === 'milhamyogaswara@gmail.com';
     const role = isSuperAdmin ? 'admin' : (data?.role || 'user');
     const accountStatus = isSuperAdmin ? 'active' : (data?.accountStatus || 'pending');
@@ -74,41 +85,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
-  const syncUserProfile = async (user: User) => {
-    const isSuperAdmin = user.email?.toLowerCase() === 'milhamyogaswara@gmail.com';
-    const localCached = getLocalUser(user.uid) || (user.email ? getLocalUser(user.email) : null);
-    if (localCached) {
-      setUserProfile(normalizeProfile(user, localCached));
-    }
-
+  const logout = () => {
+    apiClient.logout();
+    setCurrentUser(null);
+    setUserProfile(null);
     try {
-      // Call PostgreSQL backend via apiClient
-      const dbProfile = await apiClient.syncUser(
-        user.displayName || user.email?.split('@')[0] || 'User',
-        user.photoURL || ''
-      );
-
-      if (dbProfile) {
-        const normalized = normalizeProfile(user, dbProfile);
-        setUserProfile(normalized);
-        upsertLocalUser(normalized);
-      }
-    } catch (err) {
-      console.warn('PostgreSQL sync notice (using local cache fallback):', err);
-      if (!localCached) {
-        const fallback = {
-          id: user.uid,
-          name: user.displayName || user.email?.split('@')[0] || 'User',
-          email: user.email || '',
-          avatarUrl: user.photoURL || '',
-          role: isSuperAdmin ? 'admin' : 'user',
-          accountStatus: isSuperAdmin ? 'active' : 'pending',
-        };
-        const normalized = normalizeProfile(user, fallback);
-        upsertLocalUser(normalized);
-        setUserProfile(normalized);
-      }
-    }
+      localStorage.removeItem('hermes_active_user');
+    } catch {}
   };
 
   const refreshProfile = async () => {
@@ -128,31 +111,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     let mounted = true;
-    
-    // Set persistence to LOCAL
-    setPersistence(auth, browserLocalPersistence).catch(console.error);
 
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        if (mounted) setCurrentUser(user);
-        await syncUserProfile(user);
-      } else {
-        if (mounted) {
-          setCurrentUser(null);
-          setUserProfile(null);
-        }
+    async function initSession() {
+      const token = getStoredToken();
+      if (!token) {
+        if (mounted) setLoading(false);
+        return;
       }
-      if (mounted) setLoading(false);
-    });
+
+      try {
+        // Fetch current user profile using the stored token from Cloud SQL
+        const profile = await apiClient.getUserProfile();
+        if (profile && mounted) {
+          const user: AppUser = {
+            uid: profile.id,
+            email: profile.email || null,
+            displayName: profile.name,
+            photoURL: profile.avatarUrl,
+          };
+          setCurrentUser(user);
+          const normalized = normalizeProfile(user, profile);
+          setUserProfile(normalized);
+          upsertLocalUser(normalized);
+        }
+      } catch (err) {
+        console.warn('Failed to restore session token:', err);
+        // Fallback to local user if cached
+        const cachedUserRaw = localStorage.getItem('hermes_active_user');
+        if (cachedUserRaw) {
+          try {
+            const cachedUser = JSON.parse(cachedUserRaw) as AppUser;
+            if (cachedUser && mounted) {
+              const localCached = getLocalUser(cachedUser.uid);
+              setCurrentUser(cachedUser);
+              if (localCached) {
+                setUserProfile(normalizeProfile(cachedUser, localCached));
+              }
+            }
+          } catch {}
+        }
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    }
+
+    initSession();
 
     return () => {
       mounted = false;
-      unsubscribeAuth();
     };
   }, []);
 
   return (
-    <AuthContext.Provider value={{ currentUser, userProfile, loading, refreshProfile }}>
+    <AuthContext.Provider value={{ currentUser, userProfile, loading, refreshProfile, setCurrentUser, setUserProfile, logout }}>
       {children}
     </AuthContext.Provider>
   );

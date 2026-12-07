@@ -1,8 +1,29 @@
-import { auth } from '../lib/firebase';
-import { UserProfile, Assistant, TrainingRule, Skill, SOP, Memory, AutomationItem, TestCase, ToolItem } from '../types';
+import { UserProfile, Assistant, TrainingRule, Skill, SOP, Memory, AutomationItem, TestCase, ToolItem, UserGuideProgress } from '../types';
+
+const TOKEN_KEY = 'hermes_auth_token';
+
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch (e) {
+    console.error('Failed to set auth token:', e);
+  }
+}
 
 async function getAuthHeader(): Promise<HeadersInit> {
-  const token = await auth.currentUser?.getIdToken();
+  const token = getStoredToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -13,7 +34,64 @@ async function getAuthHeader(): Promise<HeadersInit> {
 }
 
 export const apiClient = {
+  // NATIVE AUTH
+  async register(payload: { email: string; password: string; name: string; company?: string }): Promise<{ token: string; user: UserProfile }> {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Pendaftaran gagal.');
+    setStoredToken(data.token);
+    return data;
+  },
+
+  async login(payload: { email: string; password: string }): Promise<{ token: string; user: UserProfile }> {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal masuk.');
+    setStoredToken(data.token);
+    return data;
+  },
+
+  async socialAuth(payload: { email: string; name?: string; avatarUrl?: string }): Promise<{ token: string; user: UserProfile }> {
+    const res = await fetch('/api/auth/social', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal autentikasi sosial.');
+    setStoredToken(data.token);
+    return data;
+  },
+
+  logout(): void {
+    setStoredToken(null);
+  },
+
   // USER / AUTH
+  async getGuideProgress(): Promise<UserGuideProgress | null> {
+    const headers = await getAuthHeader();
+    const res = await fetch('/api/user/guide-progress', { headers });
+    const data = await res.json();
+    if (!res.ok) return null;
+    return data.progress || null;
+  },
+
+  async saveGuideProgress(progress: Partial<UserGuideProgress>): Promise<void> {
+    const headers = await getAuthHeader();
+    await fetch('/api/user/guide-progress', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ progress }),
+    });
+  },
   async syncUser(name?: string, avatarUrl?: string): Promise<UserProfile> {
     const headers = await getAuthHeader();
     const res = await fetch('/api/user/sync', {

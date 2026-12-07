@@ -21,8 +21,6 @@
     "drizzle-orm": "^0.45.2",
     "express": "^4.21.2",
     "file-saver": "^2.0.5",
-    "firebase": "^12.18.0",
-    "firebase-admin": "^14.3.0",
     "js-yaml": "^5.4.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.546.0",

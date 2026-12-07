@@ -20,7 +20,6 @@ import {
 import { UserProfile } from '../../types';
 import { useLanguage, Language } from '../../contexts/LanguageContext';
 import { useAuth } from '../../contexts/AuthContext';
-import { auth, signOut } from '../../lib/firebase';
 import { apiClient } from '../../services/apiClient';
 
 interface SettingsViewProps {
@@ -35,7 +34,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onResetData,
 }) => {
   const { t, lang, setLang } = useLanguage();
-  const { currentUser, refreshProfile } = useAuth();
+  const { currentUser, refreshProfile, logout } = useAuth();
   const [profile, setProfile] = useState<UserProfile>(userProfile);
   const [isSaved, setIsSaved] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -145,7 +144,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSignOut = async () => {
     try {
-      await signOut(auth);
+      logout();
     } catch (err) {
       console.error('Error signing out', err);
     }

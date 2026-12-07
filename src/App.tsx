@@ -42,14 +42,9 @@ import {
   fsLoadActivityLogs,
   fsSaveActivityLogs,
   fsSaveUserProfilePreferences,
-  sanitizeForFirestore,
-  checkQuotaStatus,
-  markQuotaExhausted,
-  isQuotaError,
-} from './utils/firestoreStorage';
+} from './utils/cloudSqlStorage';
 import { upsertLocalUser } from './utils/storage';
 import { useAuth } from './contexts/AuthContext';
-import { LoginView } from './components/views/LoginView';
 import { PublicHomepage } from './components/public/PublicHomepage';
 import { Sidebar, NavView } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -85,7 +80,7 @@ import { GUIDE_TOPICS, GuideTopic } from './data/userGuide';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 export default function App() {
-  const { currentUser, userProfile: authProfile, loading: authLoading, refreshProfile } = useAuth();
+  const { currentUser, userProfile: authProfile, loading: authLoading, refreshProfile, logout } = useAuth();
   const [checkingApproval, setCheckingApproval] = useState(false);
   
   // State Initialization
@@ -525,7 +520,7 @@ export default function App() {
           </p>
           <button 
             onClick={() => {
-              import('./lib/firebase').then(({ auth, signOut }) => signOut(auth));
+              logout();
             }}
             className="w-full py-3 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-xl transition-colors font-medium text-sm"
           >
@@ -845,10 +840,11 @@ export default function App() {
 }
 
 function PendingApprovalScreen({ currentUser, refreshProfile }: { currentUser: any; refreshProfile: () => Promise<void> }) {
+  const { logout } = useAuth();
   const [checkingApproval, setCheckingApproval] = useState(false);
   const [syncedInDatabase, setSyncedInDatabase] = useState(false);
 
-  // Guarantee user document existence in Firestore / local storage
+  // Guarantee user document existence in local storage cache
   useEffect(() => {
     let isMounted = true;
     if (currentUser?.uid) {
@@ -882,40 +878,6 @@ function PendingApprovalScreen({ currentUser, refreshProfile }: { currentUser: a
 
       upsertLocalUser(profileData);
       if (isMounted) setSyncedInDatabase(true);
-
-      if (!checkQuotaStatus()) {
-        import('./lib/firebase').then(async ({ db, doc, setDoc, getDoc, serverTimestamp }) => {
-          try {
-            const userRef = doc(db, 'users', currentUser.uid);
-            const snap = await getDoc(userRef).catch(() => null);
-            
-            const payload = {
-              ...profileData,
-              createdAt: (snap && snap.exists && snap.exists()) ? (snap.data().createdAt || serverTimestamp()) : serverTimestamp(),
-              updatedAt: serverTimestamp(),
-              lastLoginAt: serverTimestamp(),
-              subscription: (snap && snap.exists && snap.exists() && snap.data().subscription) ? snap.data().subscription : profileData.subscription
-            };
-
-            const sanitized = sanitizeForFirestore(payload);
-            await setDoc(userRef, sanitized, { merge: true }).catch(err => {
-              if (isQuotaError(err)) markQuotaExhausted();
-            });
-
-            if (currentUser.email) {
-              const emailKey = currentUser.email.toLowerCase().replace(/[^a-zA-Z0-9]/g, '_');
-              if (emailKey !== currentUser.uid) {
-                await setDoc(doc(db, 'users', emailKey), sanitized, { merge: true }).catch(err => {
-                  if (isQuotaError(err)) markQuotaExhausted();
-                });
-              }
-            }
-          } catch (e) {
-            if (isQuotaError(e)) markQuotaExhausted();
-            console.warn('Pending sync notice:', e);
-          }
-        });
-      }
     }
     return () => { isMounted = false; };
   }, [currentUser?.uid, currentUser?.email]);
@@ -963,16 +925,16 @@ function PendingApprovalScreen({ currentUser, refreshProfile }: { currentUser: a
         <div className="flex gap-3">
           <button 
             onClick={() => {
-              import('./lib/firebase').then(({ auth, signOut }) => signOut(auth));
+              logout();
             }}
-            className="w-full py-3 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-xl transition-colors font-medium text-xs"
+            className="w-full py-3 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-xl transition-colors font-medium text-xs cursor-pointer"
           >
             Sign Out (Keluar)
           </button>
           <button 
             onClick={handleCheckStatus}
             disabled={checkingApproval}
-            className="w-full py-3 bg-[#FF5F1F] hover:bg-[#FF5F1F]/90 text-white rounded-xl transition-all font-semibold text-xs shadow-lg shadow-[#FF5F1F]/20 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-75"
+            className="w-full py-3 bg-[#FF5F1F] hover:bg-[#FF5F1F]/90 text-white rounded-xl transition-all font-semibold text-xs shadow-lg shadow-[#FF5F1F]/20 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-75 cursor-pointer"
           >
             {checkingApproval ? (
               <>
